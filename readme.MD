@@ -1,3 +1,27 @@
+git remote add upstream https://github.com/stonezdj/ldaputils.git
+git fetch upstream --prune
+
+# Compare branch divergence and commit deltas
+git log --oneline --graph --left-right --count HEAD...upstream/main
+git log --oneline HEAD ^upstream/main
+
+# Inspect changed files and full diff against upstream
+git diff --stat upstream/main...HEAD
+git diff upstream/main...HEAD
+
+# Gitleaks: scan full Git history and working tree
+gitleaks detect --source . --log-opts="--all" -v
+
+# Betterleaks: scan repository with redaction enabled
+betterleaks detect --source . --redact
+# Semgrep static analysis (output readable findings and SARIF if needed)
+semgrep scan --config p/ci --config p/golang .
+
+# Go static analysis, tests, and dependency audit
+go vet ./...
+go test -race ./...
+go list -m -u all
+
 device-comms-guard/
 ├── README.md
 ├── config/
