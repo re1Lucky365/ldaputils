@@ -1,3 +1,94 @@
+name: Security & Go Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  security-and-go-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository with full history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run Gitleaks secret scan
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_UPLOAD_SARIF: "false"
+
+      - name: Install and run Betterleaks scan
+        run: |
+          set -euo pipefail
+          curl -sSfL https://raw.githubusercontent.com/betterleaks/betterleaks/main/install.sh | sh -s -- -b /usr/local/bin
+          betterleaks detect --source . --redact
+
+      - name: Run Semgrep SAST scan
+        uses: semgrep/semgrep-action@v1
+        with:
+          config: p/ci p/golang
+          generateSarif: "1"
+          sarifFile: semgrep.sarif
+
+      - name: Upload Semgrep SARIF to GitHub Code Scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@v3
+        with:
+          sarif_file: semgrep.sarif
+
+      - name: Run Go vet and race tests
+        run: |
+          set -euo pipefail
+          go vet ./...
+          go test -race ./...
+#!/usr/bin/env bash
+set -euo pipefail
+
+REPO_DIR="${1:-$(pwd)}"
+BUNDLE_DIR="${2:-${HOME}/backups/git-bundles/ldaputils}"
+STAMP="$(date -u +%Y%m%dT%H%M%SZ)"
+BUNDLE_PATH="${BUNDLE_DIR}/ldaputils-${STAMP}.bundle"
+SHA_PATH="${BUNDLE_PATH}.sha256"
+
+mkdir -p "${BUNDLE_DIR}"
+cd "${REPO_DIR}"
+
+# Confirm expected remote
+git remote -v
+
+# Pre-bundle secret & static checks
+gitleaks detect --source . --log-opts="--all" --no-banner
+betterleaks detect --source . --redact
+go vet ./...
+
+# Create full-history bundle across all branches and tags
+git bundle create "${BUNDLE_PATH}" --all
+
+# Verify bundle integrity and list advertised refs
+git bundle verify "${BUNDLE_PATH}"
+git bundle list-heads "${BUNDLE_PATH}"
+
+# Generate checksum manifest
+sha256sum "${BUNDLE_PATH}" > "${SHA_PATH}"
+sha256sum -c "${SHA_PATH}"
+
+echo "Bundle verified: ${BUNDLE_PATH}"
+echo "Checksum written: ${SHA_PATH}"
+
 git remote add upstream https://github.com/stonezdj/ldaputils.git
 git fetch upstream --prune
 
